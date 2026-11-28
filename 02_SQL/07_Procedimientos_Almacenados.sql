@@ -2,39 +2,86 @@ USE Futbol_DWH;
 GO
 
 -- =========================================================
--- 0. PROCEDIMIENTO PARA REFRESCAR STAGE (Filtrado desde Raw)
+-- 0. PROCEDIMIENTO PARA CARGAR STAGE (CSV -> Raw -> Colombia)
 -- =========================================================
 CREATE OR ALTER PROCEDURE FutbolBI.sp_Cargar_Stage
 AS
 BEGIN
     SET NOCOUNT ON;
+    DECLARE @Filas INT = 0;
 
-    -- Limpiar y recargar las apariciones filtradas de jugadores colombianos
+    -- 1. Carga cruda desde CSV (TRUNCATE + BULK INSERT)
+    TRUNCATE TABLE Stage.clubs_raw;
+    BULK INSERT Stage.clubs_raw
+    FROM 'C:\Futbol_DWH\01_Data\clubs.csv'
+    WITH (FORMAT = 'CSV', FIRSTROW = 2, CODEPAGE = '65001', ROWTERMINATOR = '0x0a');
+
+    TRUNCATE TABLE Stage.players_raw;
+    BULK INSERT Stage.players_raw
+    FROM 'C:\Futbol_DWH\01_Data\players.csv'
+    WITH (FORMAT = 'CSV', FIRSTROW = 2, CODEPAGE = '65001', ROWTERMINATOR = '0x0a');
+
+    TRUNCATE TABLE Stage.player_valuations_raw;
+    BULK INSERT Stage.player_valuations_raw
+    FROM 'C:\Futbol_DWH\01_Data\player_valuations.csv'
+    WITH (FORMAT = 'CSV', FIRSTROW = 2, CODEPAGE = '65001', ROWTERMINATOR = '0x0a');
+
+    TRUNCATE TABLE Stage.appearances_raw;
+    BULK INSERT Stage.appearances_raw
+    FROM 'C:\Futbol_DWH\01_Data\appearances.csv'
+    WITH (FORMAT = 'CSV', FIRSTROW = 2, CODEPAGE = '65001', ROWTERMINATOR = '0x0a');
+
+    -- 2. Filtrado para Colombia (TRUNCATE + INSERT)
+    TRUNCATE TABLE Stage.Clubes_Colombia;
+    INSERT INTO Stage.Clubes_Colombia
+    SELECT * FROM Stage.clubs_raw WHERE domestic_competition_id = 'COL1';
+    SET @Filas = @@ROWCOUNT;
+
+    INSERT INTO FutbolBI.Control_Cargas (Nombre_Procedimiento, Tabla_Destino, Registros_Afectados)
+    VALUES ('sp_Cargar_Stage', 'Stage.Clubes_Colombia', @Filas);
+
+    TRUNCATE TABLE Stage.Jugadores_Colombia;
+    INSERT INTO Stage.Jugadores_Colombia
+    SELECT * FROM Stage.players_raw
+    WHERE current_club_id IN (SELECT club_id FROM Stage.Clubes_Colombia);
+    SET @Filas = @@ROWCOUNT;
+
+    INSERT INTO FutbolBI.Control_Cargas (Nombre_Procedimiento, Tabla_Destino, Registros_Afectados)
+    VALUES ('sp_Cargar_Stage', 'Stage.Jugadores_Colombia', @Filas);
+
+    TRUNCATE TABLE Stage.Valoraciones_Colombia;
+    INSERT INTO Stage.Valoraciones_Colombia
+    SELECT * FROM Stage.player_valuations_raw
+    WHERE player_id IN (SELECT player_id FROM Stage.Jugadores_Colombia);
+    SET @Filas = @@ROWCOUNT;
+
+    INSERT INTO FutbolBI.Control_Cargas (Nombre_Procedimiento, Tabla_Destino, Registros_Afectados)
+    VALUES ('sp_Cargar_Stage', 'Stage.Valoraciones_Colombia', @Filas);
+
     TRUNCATE TABLE Stage.Apariciones_Colombia;
-
     INSERT INTO Stage.Apariciones_Colombia
     SELECT A.*
     FROM Stage.appearances_raw A
     INNER JOIN Stage.Jugadores_Colombia J
         ON A.player_id = J.player_id;
+    SET @Filas = @@ROWCOUNT;
+
+    INSERT INTO FutbolBI.Control_Cargas (Nombre_Procedimiento, Tabla_Destino, Registros_Afectados)
+    VALUES ('sp_Cargar_Stage', 'Stage.Apariciones_Colombia', @Filas);
 END;
-GO
-
-
-USE Futbol_DWH;
 GO
 
 -- =========================================================
 -- 1. PROCEDIMIENTO PARA CARGAR TODAS LAS DIMENSIONES
---    (Incluye SCD Tipo 2 en DimClub)
+--    (Incluye SCD Tipo 2 en DimClub + Auditoría)
 -- =========================================================
 CREATE OR ALTER PROCEDURE FutbolBI.sp_Cargar_Dimensiones
 AS
 BEGIN
     SET NOCOUNT ON;
+    DECLARE @Filas INT = 0;
 
     -- A. Cargar Clubes (SCD Tipo 2 - Conserva historial)
-    -- 1. Apagar registros vigentes que cambiaron de nombre, estadio o técnico
     UPDATE D
     SET D.valido = 0
     FROM FutbolBI.DimClub D
@@ -47,7 +94,6 @@ BEGIN
           ISNULL(D.coach_name, '') <> ISNULL(S.coach_name, '')
       );
 
-    -- 2. Insertar clubes nuevos o las nuevas versiones vigentes
     INSERT INTO FutbolBI.DimClub (BK_club_id, name, stadium_name, coach_name, valido, fecharegistro)
     SELECT DISTINCT S.club_id, S.name, S.stadium_name, S.coach_name, 1, GETDATE()
     FROM Stage.Clubes_Colombia S
@@ -58,6 +104,10 @@ BEGIN
           WHERE D.BK_club_id = S.club_id
             AND D.valido = 1
       );
+    SET @Filas = @@ROWCOUNT;
+
+    INSERT INTO FutbolBI.Control_Cargas (Nombre_Procedimiento, Tabla_Destino, Registros_Afectados)
+    VALUES ('sp_Cargar_Dimensiones', 'FutbolBI.DimClub', @Filas);
 
     -- B. Cargar Jugadores (SCD Tipo 1 - Solo inserta nuevos)
     INSERT INTO FutbolBI.DimJugador (BK_player_id, name, position, foot, date_of_birth, height_in_cm, country_of_citizenship)
@@ -65,10 +115,15 @@ BEGIN
     FROM Stage.Jugadores_Colombia
     WHERE player_id IS NOT NULL
       AND player_id NOT IN (SELECT BK_player_id FROM FutbolBI.DimJugador);
+    SET @Filas = @@ROWCOUNT;
+
+    INSERT INTO FutbolBI.Control_Cargas (Nombre_Procedimiento, Tabla_Destino, Registros_Afectados)
+    VALUES ('sp_Cargar_Dimensiones', 'FutbolBI.DimJugador', @Filas);
 
     -- C. Actualizar Calendario (DimFecha)
     DECLARE @FechaMinima DATE = (SELECT MIN(date) FROM Stage.Valoraciones_Colombia);
     DECLARE @FechaMaxima DATE = (SELECT MAX(date) FROM Stage.Valoraciones_Colombia);
+    SET @Filas = 0;
 
     WHILE @FechaMinima <= @FechaMaxima
     BEGIN
@@ -80,9 +135,13 @@ BEGIN
                 @FechaMinima, YEAR(@FechaMinima), MONTH(@FechaMinima), DAY(@FechaMinima),
                 DATENAME(WEEKDAY, @FechaMinima), DATENAME(MONTH, @FechaMinima)
             );
+            SET @Filas = @Filas + 1;
         END
         SET @FechaMinima = DATEADD(DAY, 1, @FechaMinima);
     END;
+
+    INSERT INTO FutbolBI.Control_Cargas (Nombre_Procedimiento, Tabla_Destino, Registros_Afectados)
+    VALUES ('sp_Cargar_Dimensiones', 'FutbolBI.DimFecha', @Filas);
 END;
 GO
 
@@ -94,6 +153,7 @@ CREATE OR ALTER PROCEDURE FutbolBI.sp_Cargar_Hechos
 AS
 BEGIN
     SET NOCOUNT ON;
+    DECLARE @Filas INT = 0;
 
     -- A. Carga incremental de FactValoraciones
     INSERT INTO FutbolBI.FactValoraciones (
@@ -113,8 +173,13 @@ BEGIN
         WHERE FV.FSK_Jugador = J.SK_Jugador
           AND FV.FSK_Fecha = F.SK_Fecha
     );
+    SET @Filas = @@ROWCOUNT;
 
-   INSERT INTO FutbolBI.FactPartidos (
+    INSERT INTO FutbolBI.Control_Cargas (Nombre_Procedimiento, Tabla_Destino, Registros_Afectados)
+    VALUES ('sp_Cargar_Hechos', 'FutbolBI.FactValoraciones', @Filas);
+
+    -- B. Carga incremental de FactPartidos
+    INSERT INTO FutbolBI.FactPartidos (
         FSK_Jugador, FSK_Club, FSK_Fecha, 
         BK_player_id, BK_club_id, BK_appearance_id,
         minutes_played, goals, assists, yellow_cards, red_cards
@@ -132,5 +197,12 @@ BEGIN
         FROM FutbolBI.FactPartidos FP
         WHERE FP.BK_appearance_id = A.appearance_id
     );
+    SET @Filas = @@ROWCOUNT;
+
+    INSERT INTO FutbolBI.Control_Cargas (Nombre_Procedimiento, Tabla_Destino, Registros_Afectados)
+    VALUES ('sp_Cargar_Hechos', 'FutbolBI.FactPartidos', @Filas);
 END;
 GO
+
+
+SELECT * FROM FutbolBI.Control_Cargas ORDER BY ID_Carga DESC;
