@@ -35,7 +35,7 @@ BEGIN
     TRUNCATE TABLE Stage.Clubes_Colombia;
     INSERT INTO Stage.Clubes_Colombia
     SELECT * FROM Stage.clubs_raw WHERE domestic_competition_id = 'COL1';
-    SET @Filas = @@ROWCOUNT;
+    SET @Filas = @@ROWCOUNT; -- Cuántas filas nuevas se insertaron
 
     INSERT INTO FutbolBI.Control_Cargas (Nombre_Procedimiento, Tabla_Destino, Registros_Afectados)
     VALUES ('sp_Cargar_Stage', 'Stage.Clubes_Colombia', @Filas);
@@ -86,11 +86,11 @@ BEGIN
     SET D.valido = 0
     FROM FutbolBI.DimClub D
     INNER JOIN Stage.Clubes_Colombia S 
-        ON D.BK_club_id = S.club_id
+        ON D.BK_club_id = S.club_id    --Id club, filtrando por registros vigentes
     WHERE D.valido = 1
       AND (
           ISNULL(D.name, '') <> ISNULL(S.name, '') OR
-          ISNULL(D.stadium_name, '') <> ISNULL(S.stadium_name, '') OR
+          ISNULL(D.stadium_name, '') <> ISNULL(S.stadium_name, '') OR  -- Comparación DimClub y StageClubes
           ISNULL(D.coach_name, '') <> ISNULL(S.coach_name, '')
       );
 
@@ -101,10 +101,10 @@ BEGIN
       AND NOT EXISTS (
           SELECT 1 
           FROM FutbolBI.DimClub D
-          WHERE D.BK_club_id = S.club_id
+          WHERE D.BK_club_id = S.club_id   -- Inserta si el club no tiene registro activo
             AND D.valido = 1
       );
-    SET @Filas = @@ROWCOUNT;
+    SET @Filas = @@ROWCOUNT;   --Filas nuevas que se insertaron
 
     INSERT INTO FutbolBI.Control_Cargas (Nombre_Procedimiento, Tabla_Destino, Registros_Afectados)
     VALUES ('sp_Cargar_Dimensiones', 'FutbolBI.DimClub', @Filas);
@@ -113,8 +113,8 @@ BEGIN
     INSERT INTO FutbolBI.DimJugador (BK_player_id, name, position, foot, date_of_birth, height_in_cm, country_of_citizenship)
     SELECT DISTINCT player_id, name, position, foot, date_of_birth, height_in_cm, country_of_citizenship 
     FROM Stage.Jugadores_Colombia
-    WHERE player_id IS NOT NULL
-      AND player_id NOT IN (SELECT BK_player_id FROM FutbolBI.DimJugador);
+    WHERE player_id IS NOT NULL    --Descarta que no tenga identificador válido
+      AND player_id NOT IN (SELECT BK_player_id FROM FutbolBI.DimJugador);  -- Jugadores cuyo id no esté registrado
     SET @Filas = @@ROWCOUNT;
 
     INSERT INTO FutbolBI.Control_Cargas (Nombre_Procedimiento, Tabla_Destino, Registros_Afectados)
@@ -167,10 +167,10 @@ BEGIN
     INNER JOIN FutbolBI.DimJugador J ON V.player_id = J.BK_player_id AND J.valido = 1
     INNER JOIN FutbolBI.DimClub C ON V.current_club_id = C.BK_club_id AND C.valido = 1
     INNER JOIN FutbolBI.DimFecha F ON V.date = F.fecha
-    WHERE NOT EXISTS (
-        SELECT 1 
+    WHERE NOT EXISTS (   --Omite si ya existe
+        SELECT 1   --
         FROM FutbolBI.FactValoraciones FV
-        WHERE FV.FSK_Jugador = J.SK_Jugador
+        WHERE FV.FSK_Jugador = J.SK_Jugador  -- Filtro incremental
           AND FV.FSK_Fecha = F.SK_Fecha
     );
     SET @Filas = @@ROWCOUNT;
@@ -182,7 +182,7 @@ BEGIN
     INSERT INTO FutbolBI.FactPartidos (
         FSK_Jugador, FSK_Club, FSK_Fecha, 
         BK_player_id, BK_club_id, BK_appearance_id,
-        minutes_played, goals, assists, yellow_cards, red_cards
+        minutes_played, goals, assists, yellow_cards, red_cards  -- métricas del partido
     )
     SELECT 
         J.SK_Jugador, ISNULL(C.SK_Club, -1), F.SK_Fecha, 
@@ -195,7 +195,7 @@ BEGIN
     WHERE NOT EXISTS (
         SELECT 1 
         FROM FutbolBI.FactPartidos FP
-        WHERE FP.BK_appearance_id = A.appearance_id
+        WHERE FP.BK_appearance_id = A.appearance_id --Id aparición
     );
     SET @Filas = @@ROWCOUNT;
 

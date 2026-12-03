@@ -1,7 +1,7 @@
 USE Futbol_DWH;
 GO
 
--- 1. Vaciamos la tabla de hechos primero (buena práctica de ETL para evitar duplicados si lo corres dos veces)
+-- 1. Vaciamos la tabla de hechos primero 
 TRUNCATE TABLE FutbolBI.FactValoraciones;
 GO
 
@@ -9,7 +9,7 @@ GO
 INSERT INTO FutbolBI.FactValoraciones (
     FSK_Jugador, 
     FSK_Club, 
-    FSK_Fecha, 
+    FSK_Fecha, -- Formato llave entera AAAAMMDD
     BK_player_id, 
     BK_club_id, 
     market_value_in_eur

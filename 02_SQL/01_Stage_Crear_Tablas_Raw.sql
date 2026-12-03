@@ -1,6 +1,6 @@
 SELECT TABLE_NAME, COUNT(*) AS Cantidad_Columnas
 FROM INFORMATION_SCHEMA.COLUMNS
-WHERE TABLE_SCHEMA = 'Stage'
+WHERE TABLE_SCHEMA = 'Stage'  --- Inspección inicial, cantidad de columnas
 GROUP BY TABLE_NAME
 ORDER BY TABLE_NAME;
 

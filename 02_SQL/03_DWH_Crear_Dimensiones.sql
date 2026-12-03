@@ -9,7 +9,7 @@ CREATE TABLE FutbolBI.DimClub (
     stadium_name NVARCHAR(255),
     coach_name NVARCHAR(255),
     valido BIT DEFAULT 1,                  -- Para el historial (SCD Tipo 2)
-    fecharegistro DATETIME DEFAULT GETDATE()
+    fecharegistro DATETIME DEFAULT GETDATE() -- Registrar fecha y hora en la que se insertó el registro
 );
 GO
 

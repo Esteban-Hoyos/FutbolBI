@@ -3,11 +3,11 @@ GO
 
 -- 1. Crear la Tabla de Hechos de Valoraciones (El Costo del Jugador)
 CREATE TABLE FutbolBI.FactValoraciones (
-    FSK_Jugador INT,
+    FSK_Jugador INT,      --Llaves foráneas
     FSK_Club INT,
     FSK_Fecha INT,
-    BK_player_id INT,     -- Dimensión degenerada (Para auditoría)
-    BK_club_id INT,       -- Dimensión degenerada (Para auditoría)
+    BK_player_id INT,     -- Llave del negocio DimJugador
+    BK_club_id INT,       -- Llave del negocio DimClub
     market_value_in_eur INT,
     
     -- Estableciendo los cables conectores con las dimensiones
@@ -31,7 +31,7 @@ CREATE TABLE FutbolBI.FactPartidos (
     yellow_cards INT,
     red_cards INT,
 
-    -- Comparten exactamente las mismas dimensiones (Constelación de Hechos)
+    -- Comparten exactamente las mismas dimensiones 
     FOREIGN KEY (FSK_Jugador) REFERENCES FutbolBI.DimJugador(SK_Jugador),
     FOREIGN KEY (FSK_Club) REFERENCES FutbolBI.DimClub(SK_Club),
     FOREIGN KEY (FSK_Fecha) REFERENCES FutbolBI.DimFecha(SK_Fecha)
